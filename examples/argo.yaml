@@ -1,0 +1,13 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: pulse
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/varmaakhil1/devops-engineering-lab.git
+    path: overlays/kind
+    targetRevision: main
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: avm-lab

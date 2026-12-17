@@ -1,0 +1,14 @@
+updates:
+- directory: /
+  package-ecosystem: github-actions
+  schedule:
+    interval: weekly
+- directory: /
+  package-ecosystem: docker
+  schedule:
+    interval: weekly
+- directory: /aws
+  package-ecosystem: terraform
+  schedule:
+    interval: weekly
+version: 2

@@ -1,0 +1,8 @@
+FROM python:3.12-alpine@sha256:cacea6413405af7efdaae645a67f890109dc8a3b5f138162491a2e56e87306a8
+RUN apk upgrade --no-cache
+WORKDIR /app
+COPY app.py .
+ENV BIND=0.0.0.0 PYTHONDONTWRITEBYTECODE=1
+USER 10001:10001
+EXPOSE 8080
+CMD ["python","app.py"]

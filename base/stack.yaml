@@ -1,0 +1,402 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: avm-lab
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: defaults
+data:
+  FAULT: normal
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pulse
+spec:
+  replicas: 2
+  selector:
+    matchLabels: &id001
+      app: pulse
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: pulse
+        image: pulse:lab
+        ports:
+        - containerPort: 8080
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 64Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+        imagePullPolicy: Never
+        envFrom:
+        - configMapRef:
+            name: defaults
+        readinessProbe:
+          httpGet:
+            path: /ready
+            port: 8080
+          periodSeconds: 3
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /live
+            port: 8080
+          periodSeconds: 3
+          failureThreshold: 3
+        startupProbe:
+          httpGet:
+            path: /live
+            port: 8080
+          periodSeconds: 3
+          failureThreshold: 3
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+  progressDeadlineSeconds: 60
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pulse
+spec:
+  selector:
+    app: pulse
+  ports:
+  - port: 8080
+    targetPort: 8080
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: pulse
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: pulse
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pulse
+spec:
+  podSelector:
+    matchLabels:
+      app: pulse
+  policyTypes:
+  - Ingress
+  - Egress
+  egress: []
+  ingress:
+  - from:
+    - podSelector: {}
+    ports:
+    - port: 8080
+      protocol: TCP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: promconf
+data:
+  prometheus.yml: "alerting:\n  alertmanagers:\n  - static_configs:\n    - targets:\n\
+    \      - alerts:9093\nglobal:\n  evaluation_interval: 5s\n  scrape_interval: 5s\n\
+    rule_files:\n- /etc/prometheus/rules.yml\nscrape_configs:\n- job_name: pulse\n\
+    \  static_configs:\n  - targets:\n    - pulse:8080\n- job_name: monitor\n  static_configs:\n\
+    \  - targets:\n    - localhost:9090\n- job_name: blackbox\n  metrics_path: /probe\n\
+    \  params:\n    module:\n    - http_2xx\n  relabel_configs:\n  - source_labels:\n\
+    \    - __address__\n    target_label: __param_target\n  - replacement: blackbox:9115\n\
+    \    target_label: __address__\n  static_configs:\n  - targets:\n    - http://pulse:8080/\n"
+  rules.yml: "groups:\n- name: pulse\n  rules:\n  - alert: EndpointFailed\n    annotations:\n\
+    \      summary: Check Pulse readiness and the probe exporter\n    expr: probe_success\
+    \ == 0 or up{job=\"blackbox\"} == 0\n    for: 15s\n"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: metrics
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &id001
+      app: metrics
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: metrics
+        image: prom/prometheus:v3.5.0
+        ports:
+        - containerPort: 9090
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 384Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: promconf
+          mountPath: /etc/prometheus
+          readOnly: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: promconf
+        configMap:
+          name: promconf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: metrics
+spec:
+  selector:
+    app: metrics
+  ports:
+  - port: 9090
+    targetPort: 9090
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &id001
+      app: blackbox
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: blackbox
+        image: prom/blackbox-exporter:v0.27.0
+        ports:
+        - containerPort: 9115
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 384Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: blackbox
+spec:
+  selector:
+    app: blackbox
+  ports:
+  - port: 9115
+    targetPort: 9115
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alertconf
+data:
+  alertmanager.yml: "receivers:\n- name: local\nroute:\n  receiver: local\n"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: alerts
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &id001
+      app: alerts
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: alerts
+        image: prom/alertmanager:v0.28.1
+        ports:
+        - containerPort: 9093
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 384Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: alertconf
+          mountPath: /etc/alertmanager
+          readOnly: true
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: alertconf
+        configMap:
+          name: alertconf
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: alerts
+spec:
+  selector:
+    app: alerts
+  ports:
+  - port: 9093
+    targetPort: 9093
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: datasource
+data:
+  metrics.yaml: "apiVersion: 1\ndatasources:\n- access: proxy\n  isDefault: true\n\
+    \  name: Metrics\n  type: prometheus\n  uid: metrics\n  url: http://metrics:9090\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: provider
+data:
+  lab.yaml: "apiVersion: 1\nproviders:\n- name: lab\n  options:\n    path: /boards\n\
+    \  type: file\n"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: boards
+data:
+  pulse.json: '{"title": "Pulse reliability", "schemaVersion": 39, "panels": [{"id":
+    1, "title": "Probe success", "type": "timeseries", "datasource": {"type": "prometheus",
+    "uid": "metrics"}, "targets": [{"expr": "probe_success", "refId": "A"}], "gridPos":
+    {"x": 0, "y": 0, "w": 12, "h": 8}}, {"id": 2, "title": "Latency (s)", "type":
+    "timeseries", "datasource": {"type": "prometheus", "uid": "metrics"}, "targets":
+    [{"expr": "probe_duration_seconds", "refId": "A"}], "gridPos": {"x": 12, "y":
+    0, "w": 12, "h": 8}}, {"id": 3, "title": "Error fraction", "type": "timeseries",
+    "datasource": {"type": "prometheus", "uid": "metrics"}, "targets": [{"expr": "sum(rate(lab_errors_total[1m]))
+    / sum(rate(lab_requests_total[1m]))", "refId": "A"}], "gridPos": {"x": 0, "y":
+    8, "w": 12, "h": 8}}, {"id": 4, "title": "Monitor memory", "type": "timeseries",
+    "datasource": {"type": "prometheus", "uid": "metrics"}, "targets": [{"expr": "process_resident_memory_bytes{job=\"monitor\"}",
+    "refId": "A"}], "gridPos": {"x": 12, "y": 8, "w": 12, "h": 8}}], "refresh": "5s",
+    "time": {"from": "now-15m", "to": "now"}}'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: grafana
+spec:
+  replicas: 1
+  selector:
+    matchLabels: &id001
+      app: grafana
+  template:
+    metadata:
+      labels: *id001
+    spec:
+      automountServiceAccountToken: false
+      containers:
+      - name: grafana
+        image: grafana/grafana:12.1.0
+        ports:
+        - containerPort: 3000
+        resources:
+          requests:
+            cpu: 50m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 384Mi
+        securityContext:
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: datasource
+          mountPath: /etc/grafana/provisioning/datasources
+          readOnly: true
+        - name: provider
+          mountPath: /etc/grafana/provisioning/dashboards
+          readOnly: true
+        - name: boards
+          mountPath: /boards
+          readOnly: true
+        env:
+        - name: GF_AUTH_ANONYMOUS_ENABLED
+          value: 'true'
+        - name: GF_AUTH_ANONYMOUS_ORG_ROLE
+          value: Viewer
+        - name: GF_AUTH_DISABLE_LOGIN_FORM
+          value: 'true'
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+      - name: datasource
+        configMap:
+          name: datasource
+      - name: provider
+        configMap:
+          name: provider
+      - name: boards
+        configMap:
+          name: boards
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+spec:
+  selector:
+    app: grafana
+  ports:
+  - port: 3000
+    targetPort: 3000
