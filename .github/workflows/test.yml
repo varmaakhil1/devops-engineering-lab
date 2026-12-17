@@ -1,0 +1,29 @@
+name: Lab
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest -v
+      - run: docker build -t pulse:lab .
+      - run: kubectl kustomize overlays/kind && kubectl kustomize overlays/scaling
+      - run: |
+          python -m pip install kubernetes-validate==1.37.0 pyyaml
+          for variant in kind scaling; do
+            kubectl kustomize overlays/$variant | python -c "import sys,yaml,kubernetes_validate as k; [k.validate(d,'1.32.0',strict=True) for d in yaml.safe_load_all(sys.stdin)]"
+          done
+      - uses: aquasecurity/trivy-action@0.33.1
+        with:
+          image-ref: pulse:lab
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: avm
+      - run: kind load docker-image pulse:lab --name avm
+      - run: kubectl --context kind-avm apply -k overlays/kind
+      - run: bash exercise.sh
