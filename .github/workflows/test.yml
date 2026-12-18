@@ -15,13 +15,12 @@ jobs:
           for variant in kind scaling; do
             kubectl kustomize overlays/$variant | python -c "import sys,yaml,kubernetes_validate as k; [k.validate(d,'1.32.0',strict=True) for d in yaml.safe_load_all(sys.stdin)]"
           done
-      - uses: aquasecurity/trivy-action@0.33.1
-        with:
-          image-ref: pulse:lab
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-      - uses: helm/kind-action@v1
+      - name: Scan the local container archive
+        run: |
+          docker save pulse:lab -o "$RUNNER_TEMP/pulse.tar"
+          docker run --rm -v "$RUNNER_TEMP/pulse.tar:/pulse.tar:ro" aquasec/trivy:0.77.0 image \
+            --input /pulse.tar --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: avm
       - run: kind load docker-image pulse:lab --name avm
